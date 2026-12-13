@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/xabinapal/traefik-authentik-forward-plugin/internal/authentik"
 )
@@ -165,6 +166,69 @@ func TestCheck(t *testing.T) {
 			if c.Name != expectedCookieName || c.Value != expectedCookieValue {
 				t.Errorf("expected received cookie %s=%s, got %s=%s", expectedCookieName, expectedCookieValue, c.Name, c.Value)
 			}
+		}
+	})
+
+	t.Run("with cache does not cache unauthenticated response", func(t *testing.T) {
+		akCalls := 0
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			akCalls++
+
+			// first check is unauthenticated, then the user logs in and the
+			// same session cookie becomes authenticated
+			if akCalls == 1 {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+
+			w.Header().Set("X-Authentik-User", "testuser")
+			w.WriteHeader(http.StatusOK)
+		}))
+		defer server.Close()
+
+		config := &authentik.Config{Address: server.URL, CacheDuration: time.Minute}
+		client, _ := authentik.NewClient(context.Background(), server.Client(), config)
+
+		reqMeta := &authentik.RequestMeta{
+			URL: &url.URL{
+				Scheme: "https",
+				Host:   "example.com",
+				Path:   "/protected",
+			},
+			Cookies: []*http.Cookie{{Name: "authentik_proxy_session", Value: "test-session"}},
+		}
+
+		// first check: unauthenticated, not cached
+		resMeta, err := client.Check(reqMeta)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if resMeta.Session.IsAuthenticated || resMeta.Cached {
+			t.Fatalf("expected fresh unauthenticated response, got authenticated=%v cached=%v", resMeta.Session.IsAuthenticated, resMeta.Cached)
+		}
+
+		// second check with the same cookie: must ask authentik again
+		resMeta, err = client.Check(reqMeta)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if akCalls != 2 {
+			t.Fatalf("expected authentik to be called again for an unauthenticated session, got %d calls", akCalls)
+		}
+		if !resMeta.Session.IsAuthenticated || resMeta.Cached {
+			t.Fatalf("expected fresh authenticated response, got authenticated=%v cached=%v", resMeta.Session.IsAuthenticated, resMeta.Cached)
+		}
+
+		// third check: the authenticated session is served from cache
+		resMeta, err = client.Check(reqMeta)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if akCalls != 2 {
+			t.Errorf("expected authenticated session to be cached, got %d calls", akCalls)
+		}
+		if !resMeta.Session.IsAuthenticated || !resMeta.Cached {
+			t.Errorf("expected cached authenticated response, got authenticated=%v cached=%v", resMeta.Session.IsAuthenticated, resMeta.Cached)
 		}
 	})
 

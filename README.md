@@ -72,6 +72,8 @@ It also avoids problems caused by proxies, load balancers, or CDNs that often me
 
 Caching feature is designed to prevent overloading the Authentik server when handling multiple simultaneous requests for the same session. As an example, consider a website with a protected API: when a browser loads the site, it makes numerous API calls almost simultaneously. Since these requests happen within seconds of each other, it's inefficient to check authentication status with Authentik for every single request.
 
+Only authenticated responses are cached; unauthenticated responses are always checked against Authentik, so a cached denial can never outlive a login that follows it.
+
 When enabling caching, it's crucial to set a low `cacheDuration` value, typically 30 seconds or 1 minute at most. This short duration reduces the risk of stale authentication data while still providing the performance benefits. The cache automatically handles security concerns by invalidating itself whenever any request is made to `/outpost.goauthentik.io/*` paths. This means when a user logs out via `/outpost.goauthentik.io/sign_out`, the cache is immediately cleared, preventing access to protected resources with outdated authentication data.
 
 The middleware will add an `X-Authentik-Traefik-Cached` header to upstream requests, containing a boolean value that indicates whether the authentication status and user data were retrieved from a fresh Authentik query or from the cache.
