@@ -64,8 +64,12 @@ func (c *Client) Check(meta *RequestMeta) (*ResponseMeta, error) {
 		return nil, fmt.Errorf("unexpected response: %d", res.StatusCode)
 	}
 
-	// cache session
-	c.session.Set(meta.Cookies, s)
+	// cache only authenticated sessions: an unauthenticated result must not
+	// outlive the login that is about to follow it, because authentik may keep
+	// the same session cookie across the login callback
+	if s.IsAuthenticated {
+		c.session.Set(meta.Cookies, s)
+	}
 
 	return &ResponseMeta{
 		URL:     meta.URL,
